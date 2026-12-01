@@ -131,6 +131,14 @@ else
 	})
 end
 
+-- Lean 4: LSP + infoview (`:LeanInfoview`, `:LeanCheck`, `:LeanEval`). The
+-- plugin starts `lake serve` itself, so no `leanls` entry is needed above.
+pcall(function()
+	require('lean').setup({
+		mappings = true,
+	})
+end)
+
 -- start treesitter automatically
 -- The autocmd fires for EVERY filetype, including ones that have no grammar at
 -- all (oil/oil_preview buffers, pickers, quickfix, `text`, ...). vim.treesitter

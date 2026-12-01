@@ -92,6 +92,8 @@
             typst
             yaml
           ]))
+          # Lean 4: LSP + infoview; starts `lake serve` itself (see init.lua).
+          lean-nvim
           nvim-lspconfig
           vscode-nvim
           nvim-web-devicons
