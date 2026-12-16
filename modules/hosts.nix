@@ -15,11 +15,21 @@ let
   # Flake-level facts that must exist before a system's module system does:
   # passed as ordinary module arguments so that system modules can take `host`
   # (host facts) and `user` (modules/identity.nix).
+  #
+  # `host` is a self-contained record: modules (and home-manager modules) never
+  # reach back into the flake-parts `config` for host data, so a module argument
+  # named `config` — which every nix-darwin/NixOS module gets — cannot shadow it.
   hostArgs = name: host: {
     _module.args = {
       host = {
-        inherit name;
-        inherit (host) class system tags;
+        name = name;
+        inherit (host)
+          class
+          system
+          tags
+          excludePrograms
+          homeModules
+          ;
       };
       user = config.user;
     };
@@ -45,6 +55,10 @@ let
       ++ host.extraModules;
     };
 
+  # Every NixOS host: its own directory, sops-nix, Determinate Nix, the shared
+  # NixOS modules (`config.nixos.modules.base` from modules/nixos-base.nix and
+  # `config.nixos.modules.identity` from modules/identity.nix), then the
+  # registry entry's `extraModules`.
   mkNixos =
     name: host:
     inputs.nixpkgs.lib.nixosSystem {

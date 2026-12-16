@@ -2,9 +2,10 @@
 #
 # Host-agnostic: every darwin host comes from the registry (hosts/default.nix)
 # and is built by modules/hosts.nix. Host facts arrive as ordinary module
-# arguments: `host` = { name; class; system; tags; } (see hostArgs there) and
-# `user` (modules/identity.nix), so both system modules and home-manager
-# modules can take them.
+# arguments — `host` = { name; class; system; tags; excludePrograms;
+# homeModules; } (injected by `hostArgs` there, so nothing below reads the
+# registry back) and `user` (modules/identity.nix) — so both system modules and
+# home-manager modules can take them.
 {
   self,
   inputs,
@@ -14,6 +15,12 @@
 }:
 let
   rootPath = ../.;
+
+  # Flake-parts-side inputs of the deferred `config.darwin.modules.home`
+  # module below. Bound here, outside the lambda, so that naming `config` in
+  # its arguments can never shadow them with the nix-darwin config.
+  homeFragments = lib.attrValues config.home.modules;
+  homePrograms = self.homeModules;
 in
 {
   # ── nix-darwin modules ─────────────────────────────────────────────
@@ -34,14 +41,10 @@ in
   };
 
   # ── Home-manager wiring (deferred; per-host via `host`) ────────────
+  # `host` and `user` are the only module arguments this takes; everything
+  # flake-level it needs is bound in the `let` above.
   config.darwin.modules.home =
     { host, user, ... }:
-    let
-      # The registry entry for this host (hosts/default.nix). `host` carries
-      # only the description ({ name; class; system; tags; }); the
-      # home-manager selection fields stay in the registry.
-      entry = config.hosts.${host.name};
-    in
     {
       home-manager = {
         useGlobalPkgs = true;
@@ -65,12 +68,13 @@ in
           ]
           # Per-host home-manager files, from the registry (`homeModules`):
           # e.g. hosts/<name>/mac.nix for a Mac host.
-          ++ map (f: rootPath + "/hosts/${host.name}/${f}") entry.homeModules
-          # Identity fragments (config.home.modules) and the auto-discovered
-          # programs (flake.homeModules) minus this host's `excludePrograms`
-          # — all programs by default, no per-program listing anywhere.
-          ++ lib.attrValues config.home.modules
-          ++ lib.attrValues (removeAttrs self.homeModules entry.excludePrograms);
+          ++ map (f: rootPath + "/hosts/${host.name}/${f}") host.homeModules
+          # Identity fragments (`homeFragments`, i.e. config.home.modules) and
+          # the auto-discovered programs (flake.homeModules) minus this host's
+          # `excludePrograms` — all programs by default, no per-program listing
+          # anywhere.
+          ++ homeFragments
+          ++ lib.attrValues (removeAttrs homePrograms host.excludePrograms);
         };
       };
     };
