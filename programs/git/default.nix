@@ -1,9 +1,14 @@
 # git — version control
-# Identity (user.name, user.email, signing key) is set by modules/identity.nix
+# Owns the git identity (user.name, user.email, signing key) from options.user
 { ... }:
 {
   flake.homeModules.git =
-    { pkgs, config, ... }:
+    {
+      pkgs,
+      config,
+      user,
+      ...
+    }:
     let
       # Self-hosted forge (Gitea/Forgejo on git.napatsc.com). Authenticated
       # over HTTPS with a personal access token — never SSH.
@@ -25,14 +30,19 @@
 
       programs.git = {
         enable = true;
-        # `settings` must stay an attrset so it MERGES with the identity
-        # fragment in modules/identity.nix (user/signing). The credential
-        # helper is a LIST, which toGitINI renders as two `helper` lines in
-        # order: the empty one resets any inherited helpers (nixpkgs wires up
-        # osxkeychain on darwin) for this host, then the `!` helper supplies
-        # the sops-backed token, so a stale keychain item can never win.
-        # See gitcredentials(7).
+        # Identity comes from options.user (declared in modules/identity.nix)
+        # and is merged into `settings`, which must stay an attrset so future
+        # modules can still merge into it.
+        # The credential helper is a LIST, which toGitINI renders as two
+        # `helper` lines in order: the empty one resets any inherited helpers
+        # (nixpkgs wires up osxkeychain on darwin) for this host, then the `!`
+        # helper supplies the sops-backed token, so a stale keychain item can
+        # never win. See gitcredentials(7).
         settings = {
+          user = {
+            name = user.fullName;
+            email = user.email;
+          };
           # git syntax highlight via delta
           core.pager = "delta";
           interactive.diffFilter = "delta --color-only";
@@ -52,6 +62,10 @@
           ];
         };
         lfs.enable = true;
+        signing = {
+          key = user.pgpKey;
+          signByDefault = true;
+        };
       };
     };
 }

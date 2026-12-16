@@ -62,16 +62,4 @@ in
       openssh.authorizedKeys.keys = [ user.sshKey ];
     };
   };
-
-  # Git identity for HM (receives user via extraSpecialArgs)
-  config.home.modules.git = { user, ... }: {
-    programs.git.settings.user = {
-      name = user.fullName;
-      inherit (user) email;
-    };
-    programs.git.signing = {
-      key = user.pgpKey;
-      signByDefault = true;
-    };
-  };
 }
