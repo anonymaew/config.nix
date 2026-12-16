@@ -1,8 +1,8 @@
 # nixos-base — shared NixOS base for every server host
 # Flake-parts module following the dendritic pattern. The NixOS module it
-# defines is exposed as `config.nixos.modules.base` and merged into each
-# server configuration by `modules/nixos.nix`; hosts only declare what is
-# genuinely host-specific.
+# defines is exposed as `config.nixos.modules.base` and merged into every NixOS
+# host by `modules/hosts.nix` (mkNixos); hosts only declare what is genuinely
+# host-specific.
 { config, ... }:
 {
   config.nixos.modules.base = { user, pkgs, ... }: {

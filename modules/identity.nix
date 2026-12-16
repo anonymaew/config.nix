@@ -54,7 +54,8 @@ in
   };
 
   # ── Default implementations ────────────────────────────────────────
-  # User creation for NixOS (receives user via specialArgs)
+  # User creation for NixOS (user arrives via _module.args, injected as a
+  # module argument by modules/hosts.nix hostArgs)
   config.nixos.modules.identity = { user, ... }: {
     users.users.${user.username} = {
       isNormalUser = true;
