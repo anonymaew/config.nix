@@ -46,8 +46,8 @@ nix run github:nix-community/nixos-anywhere -- --flake .#homelab-3070 \
 | `hosts/homelab-3070/disk-config.nix` | disko: 1 G ESP (`/boot`), 8 G swap, rest ext4 (`/`), GPT |
 | `hosts/homelab-3070/hardware-configuration.nix` | **no** `fileSystems`/`swapDevices` (disko owns them), no `vars` |
 | `hosts/homelab-3070/default.nix` | systemd-boot, sshd (key-only, root key), tailscale, sops secret `k3s-token`, k3s **agent** |
-| `modules/nixos.nix` | `mkHost { host = "homelab-3070"; extraModules = [ inputs.disko.nixosModules.disko ]; }` |
-| `output.nix` | `deploy.nodes.homelab-3070` → tailnet IP as root, `interactiveSudo = false` |
+| `hosts/default.nix` | registry entry for `homelab-3070`: `class = "nixos"`, `system = "x86_64-linux"`, `tags = [ "server" "k8s" ]`, `extraModules = [ inputs.disko.nixosModules.disko ]`, and the `deploy` record (hostname `100.83.20.73`, `sshUser = "root"`, `user = "root"`, `interactiveSudo = false`, `sshOpts = [ "-o" "StrictHostKeyChecking=accept-new" ]`) |
+| `output.nix` | derives `deploy.nodes.homelab-3070` from that `deploy` record; only adds the activation path |
 | `.sops.yaml` | own creation rule + the host's age key (from its real `/etc/ssh/ssh_host_ed25519_key`) |
 
 Two rules that must survive future edits:
@@ -222,7 +222,7 @@ the root filesystem.
    ```sh
    ssh root@192.168.1.195 'cat /etc/ssh/ssh_host_ed25519_key.pub' | ssh-to-age
    # → age19naff7j89cny5dwufm4uppfkvac4p5vx3f8ejeyyeuf2nlcxdvaswz73s6
-```text
+   ```
 
    Add it to `.sops.yaml` under a **new** rule — creation rules are scoped to
    the host directory, so a new host needs its own `path_regex`
@@ -249,7 +249,8 @@ the root filesystem.
 ```
 
    Put that IP into `services.k3s.extraFlags` (`--node-ip`,
-   `--node-external-ip`) and into `output.nix`. Disable key expiry for the node
+   `--node-external-ip`) and into `deploy.hostname` of the `homelab-3070` entry
+   in `hosts/default.nix`. Disable key expiry for the node
    in the Tailscale admin console — it is an always-on server.
 
 3. **Deploy:**

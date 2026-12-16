@@ -27,7 +27,9 @@ from the darwin host module.
 
 ```text
 flake.nix                        input: nix-plist-manager (v3.0.0, nixpkgs follows)
-modules/darwin.nix               imports homeManagerModules.default + hosts/macair/mac.nix
+modules/darwin.nix               imports homeManagerModules.default; pulls each host's
+                                 homeModules files into the home-manager user
+hosts/default.nix                registry: macair.homeModules = [ "mac.nix" ]
 hosts/macair/mac.nix             the declared settings (user scope) + snapshot paths
 hosts/macair/snapshots/contents  dock apps (persistent-apps / persistent-others)
 hosts/macair/snapshots/layout    menu bar (trackedApplications, positions, siri, spotlight)
@@ -36,7 +38,11 @@ hosts/macair/default.nix         system.defaults removed; stateVersion + system.
 ```
 
 `mac.nix` is imported into the home-manager user, not the darwin host, because
-the user-scope option tree only exists inside home-manager.
+the user-scope option tree only exists inside home-manager. The per-host import
+list comes from the registry: `macair.homeModules = [ "mac.nix" ]` in
+`hosts/default.nix` is resolved by the home-manager wiring in `modules/darwin.nix`
+(which keeps the fixed input modules, including `nix-plist-manager`'s
+`homeManagerModules.default`).
 
 ## Migration map
 
@@ -186,8 +192,10 @@ build time; silence intentional ones via
 ## Rollback
 
 1. Revert `hosts/macair/default.nix` to restore the old `system.defaults` block.
-2. Remove the two imports added in `modules/darwin.nix` and the
-   `nix-plist-manager` input from `flake.nix` (`nix flake update`).
+2. Remove the `nix-plist-manager` `homeManagerModules.default` import in
+   `modules/darwin.nix`, the `"mac.nix"` entry in `macair.homeModules` in
+   `hosts/default.nix`, and the `nix-plist-manager` input from `flake.nix`
+   (`nix flake update`).
 3. Delete `hosts/macair/mac.nix` and `hosts/macair/snapshots/`.
 4. `sudo darwin-rebuild switch --flake .`.
 

@@ -182,13 +182,17 @@ Replace the throwaway config with a managed host (see `hosts/linode-us/`):
 - `hosts/linode-us/default.nix` — hostname, DHCP/eth0, serial console, user
   `napatsc` + hardened SSH (mirrors `hetzner-sg`); `system.stateVersion = "26.11"`
   (fresh host at the current release — bumping is correct only on a new install).
-- `modules/nixos.nix` — add the `nixosConfigurations.linode-us` entry.
-- `output.nix` — add the `deploy.nodes.linode-us` entry (`hostname = "45.33.39.244"`).
+- `hosts/default.nix` — add the `linode-us` entry to `config.hosts`: `class = "nixos"`,
+  `system = "x86_64-linux"`, `tags = [ "server" "ingress" ]`, and the `deploy` record
+  (`hostname = "45.33.39.244"`, `sshUser = "root"`, `user = "root"`,
+  `interactiveSudo = true`). `modules/hosts.nix` derives
+  `nixosConfigurations.linode-us` and `output.nix` derives `deploy.nodes.linode-us`
+  from it — neither needs editing.
 
 Then (flakes read the **git index**, not the working tree):
 
 ```sh
-git add hosts/linode-us modules/nixos.nix output.nix docs/install-nixos-on-linode.md
+git add hosts/linode-us hosts/default.nix docs/install-nixos-on-linode.md
 nix eval .#nixosConfigurations.linode-us.config.system.build.toplevel.drvPath   # config validates
 nix run github:serokell/deploy-rs -- .#linode-us
 ```
@@ -197,7 +201,8 @@ nix run github:serokell/deploy-rs -- .#linode-us
 > `napatsc`) for `linode-us`: napatsc has no password/sudo setup, so a
 > non-interactive deploy can't su to root — while root's key auth is declared
 > directly in `hosts/linode-us/default.nix` (and doubles as the rescue path).
-> If you later configure sudo for napatsc, switch `sshUser` back to `"napatsc"`.
+> If you later configure sudo for napatsc, switch `deploy.sshUser` in
+> `hosts/default.nix` back to `"napatsc"`.
 > `services.openssh.restartIfChanged = false` keeps sshd from restarting
 > mid-activation, which would otherwise kill deploy-rs's own control
 > connection and report a bogus deploy failure.

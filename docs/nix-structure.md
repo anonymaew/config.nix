@@ -241,11 +241,14 @@ Mentioned only because it still shows up in search results. Its ideas (a named
 | EmergentMind | generated from dir | `common/core` + `optional/*`, `hostSpec` | per-host dirs + optional modules | yes (`readDir`) | introdus |
 | ryan4yin | per-file, merged | `base` / `<os>` / `hosts/<h>` | `home/hosts/<os>/<h>.nix` | yes (haumea) | haumea |
 | drupol | per-file (`den.hosts.*`) | aspects + `provides.includes` | aspects, per class | yes (import-tree) | den, flake-file |
-| this repo (today) | hardcoded ×2 | `modules/` + `flake.homeModules` | **none yet** | programs only | flake-parts |
+| this repo (today) | one registry (`hosts/default.nix`) + derived configs | `modules/` + `flake.homeModules` | per-host `excludePrograms` (opt-out) + `homeModules` | programs only | flake-parts |
 
 ---
 
-## 4. Where this repo actually hurts
+## 4. Where this repo actually hurt (pre-refactor diagnosis)
+
+Written before the host-registry refactor; kept as the diagnosis it was. Each
+pain and what became of it:
 
 Not style opinions — specific files:
 
@@ -253,31 +256,54 @@ Not style opinions — specific files:
    `darwinSystem` block. `modules/nixos.nix` already has the right shape
    (`mkHost { host; extraModules; }` + a list of three calls) — darwin should
    look the same.
+   → **Fixed.** `modules/darwin.nix` no longer names `macair` or calls
+   `darwinSystem`; `modules/hosts.nix` builds every darwin host with `mkDarwin`
+   from `config.hosts`, and `macair` is just a registry entry.
 2. **The host list exists in three places**: `modules/darwin.nix`,
    `modules/nixos.nix`, and `output.nix` (`deploy.nodes.<host>` with IPs).
    Adding `homelab-x` means three edits, one of which (deploy) is easy to forget.
+   → **Fixed.** `hosts/default.nix` is the only list; `modules/hosts.nix` derives
+   both configuration sets and `output.nix` derives `deploy.nodes` from it.
 3. **No per-machine program selection.** `modules/darwin.nix` does
    `++ lib.attrValues self.homeModules` — every program lands on every
    home-manager host, unconditionally. That is the correct *default* (zero-touch
    when adding a program) but there is currently no way to say "not `comfyui`
    on the work laptop".
+   → **Fixed.** Each registry entry has `excludePrograms` (empty on all four
+   hosts today), subtracted from `self.homeModules` via `removeAttrs`.
 4. **No host identity inside modules.** Nothing lets `programs/neovim` know
    which machine it is on except `pkgs.stdenv.isDarwin`, so any per-machine
    difference would become scattered `networking.hostName == "macair"` checks.
+   → **Fixed.** `host` = `{ name; class; system; tags; excludePrograms;
+   homeModules; }` is injected by `hostArgs` in `modules/hosts.nix` and reaches
+   system and home-manager modules alike.
 5. **`modules/identity.nix` mixes schema and content**: it declares
    `options.user` (good) and *also* defines `config.home.modules.git` and
    `config.nixos.modules.identity` (content that belongs in `programs/git` and a
    `users/` module). Fine today; confusing once there are two users.
+   → **Partly fixed.** The git identity moved to `programs/git/default.nix`
+   (`programs.git.settings.user` and `programs.git.signing`, reading the `user`
+   argument); `options.user` and `config.nixos.modules.identity` stay in
+   `modules/identity.nix`.
 6. **NixOS hosts have no home-manager at all** (`modules/nixos.nix` never
    imports `home-manager.nixosModules.home-manager`). The first time you want
    `kubectl`/`git` config on `homelab-n150`, this becomes an architecture
    decision — so decide it now, with the registry, instead of ad hoc.
+   → **Still open.** `modules/hosts.nix` centralises `mkNixos`, so adding the
+   home-manager module there is the one change when servers need it.
 7. Minor: `AGENTS.md` says "never use `specialArgs`" while `modules/*.nix`
    passes `user` through it. Pick a rule and write it down (see §6.4).
+   → **Resolved.** `AGENTS.md` now states the boundary rule: shared values live
+   in flake-parts `config.*`; `user` and `host` are injected in
+   `modules/hosts.nix` (`user` via `_module.args` for system modules and
+   `extraSpecialArgs` for home-manager modules, `host` via `_module.args`), and
+   nothing else uses `specialArgs`.
 
 ---
 
 ## 5. Recommended target layout for this repo
+
+**Status:** implemented — see §8 for what landed.
 
 Two small additions, no rewrite. Everything below keeps the existing dendritic
 flavour (`config.*` flow, `lib.types.deferredModule`, auto-discovered programs).
@@ -403,6 +429,10 @@ Why opt-out rather than opt-in:
   list starts competing with the included list — i.e. when home-manager reaches
   the servers and most programs are wrong for most hosts.
 
+**As shipped:** implemented in `modules/darwin.nix` as
+`lib.attrValues (removeAttrs homePrograms host.excludePrograms)` — an exact
+subtraction from `self.homeModules` rather than a re-derived include list.
+
 ### 5.4 Deploy nodes derived, not duplicated
 
 ```nix
@@ -413,18 +443,24 @@ flake.deploy.nodes = lib.mapAttrs' (name: host: lib.nameValuePair name {
 }) (lib.filterAttrs (_: h: h.deploy != null) config.hosts);
 ```
 
+**As shipped:** `output.nix` derives `flake.deploy.nodes` from the registry's
+`deploy` records (`deploy != null`), emitting `hostname`, `interactiveSudo`,
+`profiles.system = { sshUser, user, path }` and `sshOpts` only when non-empty;
+all deploy facts live in `hosts/default.nix` and `output.nix` only supplies the
+activation path.
+
 ### 5.5 What the final tree looks like
 
 ```text
-flake.nix                    # unchanged: inputs + mkFlake + imports
+flake.nix                    # inputs + mkFlake; imports ./hosts, ./modules, ./output.nix, ./programs
 hosts/
-  default.nix                # NEW: registry (data only)
+  default.nix                # registry (data only) — imported from flake.nix
   macair/{default.nix,mac.nix,plist-options.nix,snapshots/}
   homelab-{n150,3070}/, linode-us/
 modules/
   default.nix                # imports the rest
-  hosts.nix                  # NEW: mkDarwin/mkNixos from the registry
-  identity.nix  darwin.nix  nixos.nix  nixos-base.nix
+  hosts.nix                  # mkDarwin/mkNixos + hostArgs from the registry
+  identity.nix  darwin.nix  nixos-base.nix   # modules/nixos.nix deleted
 programs/
   default.nix                # auto-discovery (unchanged)
   <name>/{default.nix, darwin.nix, linux.nix, profiles/…}
@@ -551,20 +587,31 @@ module with `mkIf`/`imports` is cheaper to read.
 
 ## 8. Migration order (each step is independently landable)
 
-1. `hosts/default.nix` — registry, no consumers yet. `nix flake check`.
-2. `modules/hosts.nix` — generate both configuration sets from the registry;
-   delete the literals from `modules/darwin.nix` / `modules/nixos.nix`.
-   Behaviour identical (same three+one hosts, same modules) — verify with
-   `nix eval .#darwinConfigurations.macair.config.system.build.toplevel.drvPath`
-   before/after.
-3. `output.nix` — derive `deploy.nodes`; check
-   `nix eval .#deploy.nodes --json` matches the old output.
-4. `modules/darwin.nix` — filter `self.homeModules` by
-   `host.excludePrograms` (empty at first), inject `_module.args.host`.
-5. Optional: move `config.home.modules.git` from `modules/identity.nix` into
-   `programs/git/`, keeping `options.user` where it is.
-6. Optional, only when #3 in §4 (program selection) becomes painful: adopt
-   `import-tree` for `modules/` and `programs/`, deleting both `imports` lists.
+**Status:** steps 1–5 landed; step 6 not adopted.
+
+1. ✅ **Landed** — `hosts/default.nix`: the registry, pure data, declares
+   `options.hosts` (`class`, `system`, `tags`, `excludePrograms`, `homeModules`,
+   `extraModules`, `deploy`) and all four machines. `flake.nix` imports `./hosts`
+   alongside `./modules`, `./output.nix`, `./programs`.
+2. ✅ **Landed** — `modules/hosts.nix` generates both configuration sets from the
+   registry (`mkDarwin` / `mkNixos`, `hostArgs` injecting `host` and `user`).
+   `modules/darwin.nix` no longer names `macair` or calls `darwinSystem`;
+   `modules/nixos.nix` was deleted (it had become an empty module) and
+   `modules/default.nix` imports `identity.nix`, `nixos-base.nix`, `darwin.nix`,
+   `hosts.nix`.
+3. ✅ **Landed** — `output.nix` derives `flake.deploy.nodes` from the registry's
+   `deploy` records (filter `deploy != null`); deploy facts live in the registry
+   and `output.nix` only adds `profiles.system.path`.
+4. ✅ **Landed** — `modules/darwin.nix` filters `self.homeModules` with
+   `lib.attrValues (removeAttrs homePrograms host.excludePrograms)` (empty on all
+   four hosts today), and its deferred `config.darwin.modules.home` reads the
+   injected `host`/`user`.
+5. ✅ **Landed** — the git identity fragment moved from `modules/identity.nix` to
+   `programs/git/default.nix` (`programs.git.settings.user` and
+   `programs.git.signing`, reading `user`); `options.user` stays in
+   `modules/identity.nix`.
+6. **Not adopted** — `import-tree` for `modules/` and `programs/`; the explicit
+   `imports` lists are still small enough to read.
 
 ---
 

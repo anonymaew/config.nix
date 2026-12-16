@@ -17,29 +17,32 @@ Declarative Nix, nix-darwin and NixOS configuration for my machines — a
 The repository follows the **dendritic pattern**: there is no central
 `configuration.nix` that wires everything together. Instead **every `.nix` file
 is a flake-parts module** that publishes options and reads them back through
-`config.*`. Within the flake, shared values travel through `config.*`; the
-resolved identity is injected into NixOS / Home Manager with `specialArgs` only
-at the configuration boundary.
+`config.*`. Within the flake, shared values travel through `config.*`; `user`
+and `host` reach system and home-manager modules as module arguments injected
+in `modules/hosts.nix` (system modules via `_module.args`, home-manager modules
+via `extraSpecialArgs` in `modules/darwin.nix`).
 
 ```text
 .
 ├── flake.nix              # entry point — inputs + flake-parts.mkFlake
 │                          #   imports home-manager.flakeModules.home-manager,
-│                          #   ./modules, ./output.nix, ./programs
-├── output.nix             # flake outputs that aren't configs — deploy-rs nodes
+│                          #   ./hosts, ./modules, ./output.nix, ./programs
+├── output.nix             # deploy-rs nodes derived from the registry
 ├── modules/               # feature modules (each is a flake-parts module)
 │   ├── default.nix        # imports identity.nix, nixos-base.nix,
-│   │                      #   darwin.nix, nixos.nix
+│   │                      #   darwin.nix, hosts.nix
 │   ├── identity.nix       # single source of truth for config.user.*
 │   ├── nixos-base.nix     # shared NixOS settings → config.nixos.modules.base
-│   ├── darwin.nix         # builds flake.darwinConfigurations.macair
-│   └── nixos.nix          # builds flake.nixosConfigurations.{homelab-n150,homelab-3070,linode-us}
+│   ├── darwin.nix         # shared nix-darwin modules + home-manager user wiring
+│   └── hosts.nix          # derives flake.darwinConfigurations /
+│                          #   flake.nixosConfigurations from config.hosts
 ├── programs/              # Home Manager modules, auto-discovered
 │   ├── default.nix        # discovers programs/*/default.nix
 │   ├── git/default.nix    # each exports flake.homeModules.<name>
 │   ├── shell/default.nix
 │   └── …                  # (git, shell, neovim, tmux, direnv, starship, …)
-├── hosts/                 # per-host config + hardware
+├── hosts/                 # the host registry + per-host config + hardware
+│   ├── default.nix        # the registry — the ONLY list of machines (pure data)
 │   ├── macair/
 │   │   ├── default.nix    # hostname, nix/determinate, launchd, PAM, keyboard
 │   │   ├── mac.nix        # macOS System Settings via nix-plist-manager (user scope)
@@ -56,21 +59,38 @@ at the configuration boundary.
 ### How the pieces fit
 
 - **`flake.nix`** evaluates everything with
-  `flake-parts.lib.mkFlake`, pulls in `./modules`, `./output.nix` and
-  `./programs`, and declares the supported `systems`
+  `flake-parts.lib.mkFlake`, pulls in `./hosts` (the registry), `./modules`,
+  `./output.nix` and `./programs`, and declares the supported `systems`
   (`aarch64-darwin`, `x86_64-linux`).
+
+- **The host registry is the single source of truth for machines.**
+  `hosts/default.nix` declares `options.hosts` (`attrsOf` submodule: `class`
+  `darwin`|`nixos`, `system`, `tags`, `excludePrograms`, `homeModules`,
+  `extraModules`, and `deploy` = `null` or `{ hostname, sshUser, user,
+  interactiveSudo, sshOpts }`) and holds all four machines as pure data.
+  `modules/hosts.nix` derives `flake.darwinConfigurations` and
+  `flake.nixosConfigurations` from `config.hosts` — one small `mkDarwin` and one
+  small `mkNixos`, no host names in either — and injects the module arguments
+  `host` (`name`, `class`, `system`, `tags`, `excludePrograms`, `homeModules`)
+  and `user` into every host configuration, so nix-darwin/NixOS modules and
+  home-manager modules can both take `host`. `output.nix` derives
+  `flake.deploy.nodes` from the registry's `deploy` records (filtering out
+  `null`); it only supplies the `profiles.system.path` activation path.
 
 - **Identity** lives in exactly one place: `modules/identity.nix` declares
   `options.user` (`username`, `fullName`, `email`, `pgpKey`, `sshKey`). Every
-  other layer consumes `config.user` instead of repeating the values.
+  other layer consumes `config.user` (or the injected `user` argument) instead
+  of repeating the values. The git identity (`programs.git.settings.user` and
+  `programs.git.signing`) is owned by `programs/git/default.nix`, reading
+  `user`.
 
 - **Programs are auto-discovered.** Each program directory holds a
   `default.nix` exporting `flake.homeModules.<name>`. `programs/default.nix`
   uses `builtins.readDir` to find every directory that has a `default.nix`
   (skipping `skills`, which is consumed as a flake input) and imports it. The
-  darwin configuration (`modules/darwin.nix`) pulls all of `self.homeModules`
-  into the macair home-manager user, so a new program needs **no edit anywhere
-  else**.
+  home-manager wiring in `modules/darwin.nix` pulls all of `self.homeModules`
+  minus the host's `excludePrograms` into the home-manager user, so a new
+  program needs **no edit anywhere else**.
 
 - **Shared NixOS boilerplate** lives in `modules/nixos-base.nix` and is exposed
   as the flake-parts option `config.nixos.modules.base` — nix settings,
@@ -84,10 +104,15 @@ at the configuration boundary.
   single writer per plist. See [`docs/macos-plist.md`](docs/macos-plist.md) for
   the option map, snapshot workflow and rollback.
 
-- **Hosts** are assembled in the `modules/` layer: `modules/darwin.nix` builds
-  `flake.darwinConfigurations.macair`, and `modules/nixos.nix` builds
-  `flake.nixosConfigurations.homelab-n150`, `.homelab-3070` and `.linode-us`.
-  The `deploy.nodes` for the remote hosts are declared in `output.nix`.
+- **Per-host wiring** stays in `hosts/<name>/`. `modules/darwin.nix` keeps
+  only the host-agnostic nix-darwin modules (`config.darwin.modules.identity`)
+  and the home-manager wiring as the deferred module
+  `config.darwin.modules.home`; each host's home-manager files come from the
+  registry's `homeModules` field (e.g. `mac.nix` on `macair`). The remote
+  hosts' deploy facts (hostname, ssh user, sudo) live in the registry's
+  `deploy` record, not in `output.nix`.
+  `programs/<name>/` modules can read `host.tags`, `host.class`,
+  `host.excludePrograms` and `host.homeModules` directly.
 
 - **k3s node names match the OS names.** `homelab-n150` runs kubelet with
   `--node-name=homelab-n150`, so `kubectl get nodes` shows `homelab-n150` and
@@ -115,9 +140,11 @@ at the configuration boundary.
 
 2. `git add programs/myprogram/default.nix`
 
-That's it — `programs/default.nix` discovers it and the darwin configuration
-imports the module automatically. Validate with `nix flake check` and apply with
-`sudo darwin-rebuild switch --flake .`.
+That's it — `programs/default.nix` discovers it and the home-manager wiring in
+`modules/darwin.nix` imports the module automatically. To keep it off a machine,
+add its name to that host's `excludePrograms` in `hosts/default.nix` — every
+other host still gets it with no edit. Validate with `nix flake check` and apply
+with `sudo darwin-rebuild switch --flake .`.
 
 > `programs/skills/` is the exception: it has its own `flake.nix` and is
 > consumed as the `agent-skills` flake input, not imported directly.
@@ -126,15 +153,17 @@ imports the module automatically. Validate with `nix flake check` and apply with
 
 1. Create the host directory, e.g. `hosts/myhost/default.nix` (plus
    `hardware-configuration.nix` for a NixOS host).
-2. Register the configuration in the matching `modules/` file:
-   - NixOS → add a `config.flake.nixosConfigurations.myhost` entry in
-     `modules/nixos.nix`, importing the host directory, the sops-nix module,
-     `config.nixos.modules.identity` and — for a server — `config.nixos.modules.base`.
-   - Darwin → add a `config.flake.darwinConfigurations.myhost` entry in
-     `modules/darwin.nix`.
-3. For a remote host, add a `flake.deploy.nodes.myhost` entry in `output.nix`
-   (hostname, `sshUser`, `user`, and the `deploy-rs` activation path).
-4. `git add` the new/changed files, run `nix flake check`, then deploy.
+2. Add ONE entry to `config.hosts` in `hosts/default.nix`: `class` (`darwin` or
+   `nixos`), `system`, optional `tags`, and — for a remote host — the `deploy`
+   record (`hostname`, `sshUser`, `user`, `interactiveSudo`, plus `sshOpts`
+   when needed). Extra system modules go in `extraModules` (e.g. disko on
+   `homelab-3070`); extra home-manager files go in `homeModules` (e.g.
+   `mac.nix` on `macair`).
+3. `git add` the new/changed files, run `nix flake check`, then deploy.
+
+Nothing else needs editing: `modules/hosts.nix` derives
+`flake.darwinConfigurations` and `flake.nixosConfigurations` from the registry,
+and `output.nix` derives `flake.deploy.nodes` from the `deploy` records.
 
 ## Deployment
 
@@ -221,8 +250,9 @@ nix flake check
    connection, and an ssh `ProxyCommand` that re-bootstraps it on the next build
    (the first build after idle pays a ~30–60s cold boot).
 
-   **Migrating from cpick/nix-rosetta-builder**: remove the flake input, the module
-   import in `modules/darwin.nix` and the old `nix-rosetta-builder` block, then switch
+   **Migrating from cpick/nix-rosetta-builder**: remove the flake input, its
+   module entry in `modules/hosts.nix` (the shared darwin module list) and the old
+   `nix-rosetta-builder` block, then switch
    (the old launchd daemon plist is removed by the switch). Leftover state to clean up:
 
    ```sh
