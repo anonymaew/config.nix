@@ -72,6 +72,9 @@
       imports = [
         # Home Manager flake-parts module (declares flake.homeModules)
         home-manager.flakeModules.home-manager
+        # Host registry — the only list of machines (pure data; consumed by
+        # ./modules/hosts.nix and ./output.nix)
+        ./hosts
         # Feature modules (each is a flake-parts module)
         ./modules
         # Existing output logic (darwin, nixos, deploy configs)

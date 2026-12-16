@@ -5,5 +5,6 @@
     ./nixos-base.nix
     ./darwin.nix
     ./nixos.nix
+    ./hosts.nix
   ];
 }
