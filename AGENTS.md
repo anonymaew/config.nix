@@ -4,7 +4,7 @@ Guide for AI agents working on this Nix configuration repository.
 
 ## Quick Start
 
-This is a **dendritic Nix configuration** using **flake-parts**. Shared values flow through `config.*`. The only module arguments injected from outside the module system are `user` and `host`, both wired in `modules/hosts.nix` — see [Boundary rule](#boundary-rule).
+This is a **dendritic Nix configuration** using **flake-parts**. Shared values flow through `config.*`. The only module arguments injected from outside the module system are `user` and `host`, wired at the boundary — `modules/hosts.nix` for system configurations, `modules/darwin.nix` for home-manager (`user` via `extraSpecialArgs`, `host` via `_module.args`). See [Boundary rule](#boundary-rule).
 
 ```sh
 # Validate configuration
@@ -80,18 +80,26 @@ derives `flake.deploy.nodes` from the registry's `deploy` records (filtering out
 `null`) and only supplies the `profiles.system.path` activation path.
 
 Per-host program opt-out: `modules/darwin.nix` imports `self.homeModules` minus
-the host's `excludePrograms` (via `removeAttrs`; empty on all four hosts today,
-so every program lands everywhere by default). To keep a program off one machine,
-add its name to that host's `excludePrograms` in `hosts/default.nix`.
+the host's `excludePrograms` (via `removeAttrs`; empty on all four hosts today),
+so every home-manager host gets every program by default. Only the darwin hosts
+run home-manager today (`mkNixos` does not import it), so `excludePrograms` is a
+silent no-op on the three NixOS hosts. To keep a program off one machine, add
+its name to that host's `excludePrograms` in `hosts/default.nix` — and remove
+any references to its options from that host's own files under `hosts/<name>/`.
+Excluding a program whose options the host still sets breaks evaluation: e.g.
+`hosts/macair/mac.nix` sets `services.comfyui.enableMlx`, declared by
+`programs/comfyui/default.nix`, so `excludePrograms = [ "comfyui" ]` on macair
+without deleting that line fails with `The option
+home-manager.users.napatsc.services.comfyui does not exist`.
 
 ### Boundary rule
 
-Shared values live in flake-parts `config.*`. `user` and `host` reach system and
-home-manager modules as module arguments injected in `modules/hosts.nix`: `user`
-via `_module.args` for system modules and via `extraSpecialArgs` for
-home-manager modules (`host` is added to the home-manager user module's
-`_module.args` in `modules/darwin.nix`). Nothing else should use `specialArgs`
-or `extraSpecialArgs`.
+Shared values live in flake-parts `config.*`. `user` and `host` are the only
+values injected as module arguments, and only at the boundary:
+`modules/hosts.nix` injects both via `_module.args` for system modules; for
+home-manager modules `user` arrives via `extraSpecialArgs` and `host` via
+`_module.args` in `modules/darwin.nix`. Nothing else should use `specialArgs` or
+`extraSpecialArgs`.
 
 ### flake-parts Modules
 
@@ -105,8 +113,11 @@ Every file is a flake-parts module. Programs export `flake.homeModules.<name>` w
 2. Export `flake.homeModules.<name>` (see existing programs for structure)
 3. Done — auto-discovery picks it up
 
-To keep a program off a machine, add its name to that host's `excludePrograms` in
-`hosts/default.nix`; every other host still gets it.
+To keep a program off a darwin machine, add its name to that host's
+`excludePrograms` in `hosts/default.nix`; every other home-manager host still
+gets it. The NixOS hosts have no home-manager yet, so `excludePrograms` is a
+no-op there; excluding a program also means removing references to its options
+from that host's own files under `hosts/<name>/`.
 
 Exception: `programs/skills/` has its own `flake.nix` and is consumed as a flake input, not a direct import.
 
@@ -146,24 +157,39 @@ Then `git add` and test with `nix flake check` + `darwin-rebuild switch --flake 
 
 1. Create `hosts/<name>/default.nix` (plus `hardware-configuration.nix` for a NixOS host).
 2. Add ONE entry to `config.hosts` in `hosts/default.nix`: `class` (`darwin` or
-   `nixos`), `system`, optional `tags`, and — for a remote host — the `deploy`
-   record (`hostname`, `sshUser`, `user`, `interactiveSudo`, plus `sshOpts` when
-   needed). Extra system modules go in `extraModules` (e.g. disko on
-   `homelab-3070`); extra home-manager files go in `homeModules` (e.g. `mac.nix`
-   on `macair`).
+   `nixos`), `system`, optional `tags`. Extra system modules go in
+   `extraModules` (e.g. disko on `homelab-3070`); extra home-manager files go
+   in `homeModules` (e.g. `mac.nix` on `macair`). A `deploy` record
+   (`hostname`, `sshUser`, `user`, `interactiveSudo`, plus `sshOpts` when
+   needed) is for **NixOS** hosts today: `output.nix` resolves the deploy-rs
+   activation path from `flake.nixosConfigurations.<name>`, so a darwin host
+   must leave `deploy = null` (macair is rebuilt locally with `darwin-rebuild`;
+   a deploy record on a darwin host fails to evaluate).
 3. `git add`, `nix flake check`, then `darwin-rebuild` / `deploy-rs`.
 
 Nothing else needs editing: `modules/hosts.nix` derives both
 `flake.darwinConfigurations` and `flake.nixosConfigurations` from the registry,
 and `output.nix` derives `flake.deploy.nodes` from the `deploy` records.
 
+For a new **darwin** host, its `hosts/<name>/default.nix` must set
+`brew-nix.enable = true` (the `brewCasks` overlay used by `programs/ghostty` and
+`programs/herdr`) and `nixpkgs.config.allowUnfree = true` (`steam-unwrapped` and
+friends in `users/napatsc/default.nix`) — as `hosts/macair/default.nix` does.
+Every darwin host inherits all 17 home-manager programs, and without these the
+failure surfaces inside a program/user module (`programs/*`), not as a missing
+host setting.
+
 ## Common Tasks
 
 ### Disable a program
 
 Add its name to `excludePrograms` on the host entry in `hosts/default.nix` (keeps
-it for the other hosts). To remove it everywhere, delete the directory or remove
-it from `programs/default.nix` — auto-discovery won't pick it up.
+it for the other home-manager hosts), and remove any references to its options
+from that host's own files under `hosts/<name>/` — excluding a program whose
+options the host still sets breaks evaluation. Only darwin hosts run
+home-manager today, so this is a no-op on the NixOS hosts. To remove it
+everywhere, delete the directory or remove it from `programs/default.nix` —
+auto-discovery won't pick it up.
 
 ### Update a program
 
@@ -223,7 +249,7 @@ nix build .#darwinConfigurations.macair.system
 ## File Conventions
 
 - **Programs**: Each directory has `default.nix` exporting `flake.homeModules.<name>`
-- **Modules**: Each file is a flake-parts module in `modules/` (there is no `modules/nixos.nix`; config sets come from `modules/hosts.nix`)
+- **Modules**: Each file is a flake-parts module in `modules/`; both configuration sets come from `modules/hosts.nix` (there is no per-class builder file left)
 - **Hosts**: `hosts/default.nix` is the registry — one entry per machine; each host also has `hosts/<name>/default.nix`
 - **Secrets**: SOPS-nix in `secrets/`, referenced via `../../secrets` in host configs
 

@@ -18,9 +18,10 @@ The repository follows the **dendritic pattern**: there is no central
 `configuration.nix` that wires everything together. Instead **every `.nix` file
 is a flake-parts module** that publishes options and reads them back through
 `config.*`. Within the flake, shared values travel through `config.*`; `user`
-and `host` reach system and home-manager modules as module arguments injected
-in `modules/hosts.nix` (system modules via `_module.args`, home-manager modules
-via `extraSpecialArgs` in `modules/darwin.nix`).
+and `host` reach modules as module arguments wired at the boundary —
+`modules/hosts.nix` injects both via `_module.args` for system configurations,
+and for home-manager modules `modules/darwin.nix` passes `user` via
+`extraSpecialArgs` and `host` via `_module.args`.
 
 ```text
 .
@@ -90,7 +91,13 @@ via `extraSpecialArgs` in `modules/darwin.nix`).
   (skipping `skills`, which is consumed as a flake input) and imports it. The
   home-manager wiring in `modules/darwin.nix` pulls all of `self.homeModules`
   minus the host's `excludePrograms` into the home-manager user, so a new
-  program needs **no edit anywhere else**.
+  program needs **no edit anywhere else**. Every home-manager host gets every
+  program by default; only the darwin hosts run home-manager today, so
+  `excludePrograms` is a silent no-op on the three NixOS hosts. Excluding a
+  program whose options a host's own files set (e.g. `services.comfyui.enableMlx`
+  in `hosts/macair/mac.nix`, declared by `programs/comfyui/default.nix`) also
+  means removing those references — otherwise `home-manager` evaluation fails
+  with a missing-option error.
 
 - **Shared NixOS boilerplate** lives in `modules/nixos-base.nix` and is exposed
   as the flake-parts option `config.nixos.modules.base` — nix settings,
@@ -143,8 +150,13 @@ via `extraSpecialArgs` in `modules/darwin.nix`).
 That's it — `programs/default.nix` discovers it and the home-manager wiring in
 `modules/darwin.nix` imports the module automatically. To keep it off a machine,
 add its name to that host's `excludePrograms` in `hosts/default.nix` — every
-other host still gets it with no edit. Validate with `nix flake check` and apply
-with `sudo darwin-rebuild switch --flake .`.
+other home-manager host still gets it with no edit. Only darwin hosts run
+home-manager today (the NixOS hosts have none, so `excludePrograms` does nothing
+there), and excluding a program also means removing references to its options
+from that host's own files under `hosts/<name>/` — e.g. `hosts/macair/mac.nix`
+sets `services.comfyui.enableMlx`, which `programs/comfyui/default.nix` declares,
+so excluding `comfyui` on macair without deleting that line breaks evaluation.
+Validate with `nix flake check` and apply with `sudo darwin-rebuild switch --flake .`.
 
 > `programs/skills/` is the exception: it has its own `flake.nix` and is
 > consumed as the `agent-skills` flake input, not imported directly.
@@ -154,16 +166,27 @@ with `sudo darwin-rebuild switch --flake .`.
 1. Create the host directory, e.g. `hosts/myhost/default.nix` (plus
    `hardware-configuration.nix` for a NixOS host).
 2. Add ONE entry to `config.hosts` in `hosts/default.nix`: `class` (`darwin` or
-   `nixos`), `system`, optional `tags`, and — for a remote host — the `deploy`
-   record (`hostname`, `sshUser`, `user`, `interactiveSudo`, plus `sshOpts`
-   when needed). Extra system modules go in `extraModules` (e.g. disko on
-   `homelab-3070`); extra home-manager files go in `homeModules` (e.g.
-   `mac.nix` on `macair`).
+   `nixos`), `system`, optional `tags`. Extra system modules go in
+   `extraModules` (e.g. disko on `homelab-3070`); extra home-manager files go
+   in `homeModules` (e.g. `mac.nix` on `macair`). A `deploy` record
+   (`hostname`, `sshUser`, `user`, `interactiveSudo`, plus `sshOpts` when
+   needed) is for **NixOS** hosts today: `output.nix` resolves the deploy-rs
+   activation path from `flake.nixosConfigurations.<name>`, so a darwin host
+   must leave `deploy = null` (macair is rebuilt locally with `darwin-rebuild`;
+   a deploy record on a darwin host fails to evaluate).
 3. `git add` the new/changed files, run `nix flake check`, then deploy.
 
 Nothing else needs editing: `modules/hosts.nix` derives
 `flake.darwinConfigurations` and `flake.nixosConfigurations` from the registry,
 and `output.nix` derives `flake.deploy.nodes` from the `deploy` records.
+
+A new **darwin** host inherits all 17 home-manager programs, so its
+`hosts/<name>/default.nix` must set `brew-nix.enable = true` (the `brewCasks`
+overlay used by `programs/ghostty` and `programs/herdr`) and
+`nixpkgs.config.allowUnfree = true` (`steam-unwrapped` and friends in
+`users/napatsc/default.nix`) — both are set in `hosts/macair/default.nix`.
+Without them evaluation fails inside a program/user module with an error that
+points at `programs/*`, not at the missing host setting.
 
 ## Deployment
 

@@ -270,7 +270,13 @@ Not style opinions — specific files:
    when adding a program) but there is currently no way to say "not `comfyui`
    on the work laptop".
    → **Fixed.** Each registry entry has `excludePrograms` (empty on all four
-   hosts today), subtracted from `self.homeModules` via `removeAttrs`.
+   hosts today), subtracted from `self.homeModules` via `removeAttrs`. Two
+   caveats: excluding a program does not remove references to its options in
+   the host's own files (e.g. `hosts/macair/mac.nix` sets
+   `services.comfyui.enableMlx`, declared by `programs/comfyui/default.nix`, so
+   `excludePrograms = [ "comfyui" ]` on macair breaks evaluation unless that
+   line is deleted); and only darwin hosts run home-manager today, so
+   `excludePrograms` is a silent no-op on the NixOS hosts (§4.6).
 4. **No host identity inside modules.** Nothing lets `programs/neovim` know
    which machine it is on except `pkgs.stdenv.isDarwin`, so any per-machine
    difference would become scattered `networking.hostName == "macair"` checks.
@@ -295,9 +301,9 @@ Not style opinions — specific files:
    passes `user` through it. Pick a rule and write it down (see §6.4).
    → **Resolved.** `AGENTS.md` now states the boundary rule: shared values live
    in flake-parts `config.*`; `user` and `host` are injected in
-   `modules/hosts.nix` (`user` via `_module.args` for system modules and
-   `extraSpecialArgs` for home-manager modules, `host` via `_module.args`), and
-   nothing else uses `specialArgs`.
+   `modules/hosts.nix` via `_module.args` for system modules, and for
+   home-manager modules `user` arrives via `extraSpecialArgs` and `host` via
+   `_module.args` in `modules/darwin.nix`. Nothing else uses `specialArgs`.
 
 ---
 
@@ -312,30 +318,48 @@ flavour (`config.*` flow, `lib.types.deferredModule`, auto-discovered programs).
 
 ```nix
 # hosts/default.nix — the ONLY list of machines in the repo
-{ lib, ... }:
+{ lib, inputs, ... }:
+let
+  deployType = lib.types.submodule {
+    options = {
+      hostname = lib.mkOption { type = lib.types.str; };
+      sshUser = lib.mkOption { type = lib.types.str; };
+      user = lib.mkOption { type = lib.types.str; };
+      interactiveSudo = lib.mkOption { type = lib.types.bool; };
+      sshOpts = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+    };
+  };
+
+  hostType = lib.types.submodule ({ name, ... }: {
+    options = {
+      class = lib.mkOption { type = lib.types.enum [ "darwin" "nixos" ]; };
+      system = lib.mkOption { type = lib.types.str; };
+      tags = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+      # empty = every auto-discovered program (the default, zero-touch);
+      # excluding a program also means removing references to its options from
+      # the host's own files under hosts/<name>/.
+      excludePrograms = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+      homeModules = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+      extraModules = lib.mkOption { type = lib.types.listOf lib.types.deferredModule; default = [ ]; };
+      deploy = lib.mkOption { type = lib.types.nullOr deployType; default = null; };
+    };
+  });
+in
 {
   options.hosts = lib.mkOption {
-    type = lib.types.attrsOf (lib.types.submodule ({ name, ... }: {
-      options = {
-        class = lib.mkOption { type = lib.types.enum [ "darwin" "nixos" ]; };
-        system = lib.mkOption { type = lib.types.str; };
-        tags = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
-        # null = every auto-discovered program (the default, zero-touch)
-        excludePrograms = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
-        extraModules = lib.mkOption { type = lib.types.listOf lib.types.unspecified; default = [ ]; };
-        deploy = lib.mkOption { type = lib.types.nullOr (lib.types.submodule { /* hostname, sshUser, user, interactiveSudo */ }); default = null; };
-      };
-    }));
+    type = lib.types.attrsOf hostType;
     default = { };
   };
 
   config.hosts = {
-    macair       = { class = "darwin"; system = "aarch64-darwin"; tags = [ "gui" "dev" "laptop" ]; };
+    macair       = { class = "darwin"; system = "aarch64-darwin"; tags = [ "gui" "dev" "laptop" ];
+                     homeModules = [ "mac.nix" ]; deploy = null; };
     homelab-n150 = { class = "nixos";  system = "x86_64-linux";  tags = [ "server" "k8s" ];
                      deploy = { hostname = "100.89.132.36"; sshUser = "root"; user = "root"; interactiveSudo = false; }; };
     homelab-3070 = { class = "nixos";  system = "x86_64-linux";  tags = [ "server" "k8s" ];
-                     extraModules = [ "disko" ];
-                     deploy = { hostname = "100.83.20.73"; sshUser = "root"; user = "root"; interactiveSudo = false; }; };
+                     extraModules = [ inputs.disko.nixosModules.disko ];
+                     deploy = { hostname = "100.83.20.73"; sshUser = "root"; user = "root"; interactiveSudo = false;
+                                sshOpts = [ "-o" "StrictHostKeyChecking=accept-new" ]; }; };
     linode-us    = { class = "nixos";  system = "x86_64-linux";  tags = [ "server" "ingress" ];
                      deploy = { hostname = "45.33.39.244"; sshUser = "root"; user = "root"; interactiveSudo = true; }; };
   };
@@ -346,59 +370,80 @@ This is *data*, not logic — which is why it is the one place a new host must b
 mentioned. Everything else (outputs, deploy nodes, program selection) is derived
 from it. `hosts/<name>/` still holds the actual modules.
 
+**As shipped:** `extraModules` is `lib.types.listOf lib.types.deferredModule`
+(real modules, which is why the file takes `inputs` and `homelab-3070` lists
+`inputs.disko.nixosModules.disko` rather than a string), `homeModules` was added
+for per-host home-manager files (`macair`: `[ "mac.nix" ]`), and `deploy`
+carries `sshOpts` (default `[ ]`). `excludePrograms` only has an effect on
+home-manager hosts, and excluding a program requires removing the host's own
+references to its options.
+
 ### 5.2 One builder, two thin wrappers
 
 ```nix
 # modules/hosts.nix (replaces the hardcoded parts of darwin.nix + nixos.nix)
-{ self, inputs, config, lib, ... }:
+{ inputs, config, lib, ... }:
 let
-  root = ../.;
+  rootPath = ../.;
+
   # flake-facts are needed *before* a module system exists → pass them in.
   hostArgs = name: host: {
-    _module.args.host = { inherit name; inherit (host) class system tags; };
-    _module.args.user = config.user;
+    _module.args = {
+      host = {
+        name = name;
+        inherit (host) class system tags excludePrograms homeModules;
+      };
+      user = config.user;
+    };
   };
 
   mkDarwin = name: host: inputs.nix-darwin.lib.darwinSystem {
     inherit (host) system;
     modules = [
-      (root + "/hosts/${name}")
-      (hostArgs name host)
+      (rootPath + "/hosts/${name}")
       inputs.determinate.darwinModules.default
       inputs.brew-nix.darwinModules.default
+      inputs.home-manager.darwinModules.home-manager
       inputs.mac-app-util.darwinModules.default
       inputs.sops-nix.darwinModules.sops
-      inputs.home-manager.darwinModules.home-manager
-      # identity + per-host program filtering + HM user
+      # shared nix-darwin modules; both receive `host` / `user` as arguments
       config.darwin.modules.identity
       config.darwin.modules.home
+      (hostArgs name host)
     ] ++ host.extraModules;
   };
 
   mkNixos = name: host: inputs.nixpkgs.lib.nixosSystem {
     inherit (host) system;
     modules = [
-      (root + "/hosts/${name}")
-      (hostArgs name host)
-      inputs.determinate.nixosModules.default
+      (rootPath + "/hosts/${name}")
       inputs.sops-nix.nixosModules.sops
+      inputs.determinate.nixosModules.default
       config.nixos.modules.base
       config.nixos.modules.identity
+      (hostArgs name host)
     ] ++ host.extraModules;
   };
 
-  by = pred: lib.mapAttrs (n: h: (if h.class == "darwin" then mkDarwin else mkNixos) n h)
-                          (lib.filterAttrs (_: pred) config.hosts);
+  forClass = class: builder:
+    lib.mapAttrs builder (lib.filterAttrs (_: host: host.class == class) config.hosts);
 in
 {
-  config.flake.darwinConfigurations = by (h: h.class == "darwin");
-  config.flake.nixosConfigurations  = by (h: h.class == "nixos");
+  config.flake.darwinConfigurations = forClass "darwin" mkDarwin;
+  config.flake.nixosConfigurations = forClass "nixos" mkNixos;
 }
 ```
 
 `extraModules` stays a list of real modules (the input, e.g.
 `inputs.disko.nixosModules.disko`, is why this is defined in a file that has
 `inputs` in scope).
+
+**As shipped:** `hostArgs` injects `host` = `{ name; class; system; tags;
+excludePrograms; homeModules; }` *and* `user` = `config.user` into every system
+configuration; the NixOS modules (`config.nixos.modules.identity`,
+`config.nixos.modules.base`) and the darwin modules both take `user`. Home-manager
+modules do not get these from `hostArgs`: `modules/darwin.nix` passes `user` via
+`extraSpecialArgs` and `host` via `_module.args` on the user module.
 
 ### 5.3 Program selection: all by default, subtract per host
 
@@ -421,13 +466,23 @@ config.darwin.modules.home = { host, user, ... }: {
 
 Why opt-out rather than opt-in:
 
-- adding `programs/foo/` still gets it everywhere with **zero** edits — the
-  property that makes the current auto-discovery pleasant;
-- a host that must not have it spends one word (`excludePrograms = [ "comfyui" ]`);
+- adding `programs/foo/` still gets it on every home-manager host with **zero**
+  edits — the property that makes the current auto-discovery pleasant;
+- a host that must not have it spends one word (`excludePrograms = [ "starship" ]`);
 - the alternative (explicit per-host `programs = [ … ]`) is more legible but
   costs one edit per host per new program. Switch to it only if the excluded
   list starts competing with the included list — i.e. when home-manager reaches
   the servers and most programs are wrong for most hosts.
+
+Caveats (verified against the current tree): excluding a program only removes
+its `flake.homeModules` entry, so references to its options in the host's own
+files (`hosts/<name>/*.nix`) must be removed too or evaluation fails — e.g.
+`hosts/macair/mac.nix` sets `services.comfyui.enableMlx`, declared by
+`programs/comfyui/default.nix`, so `excludePrograms = [ "comfyui" ]` on macair
+errors with `The option home-manager.users.napatsc.services.comfyui does not
+exist` unless that line is deleted. And only darwin hosts run home-manager today
+(§4.6), so on the three NixOS hosts `excludePrograms` is currently a silent
+no-op.
 
 **As shipped:** implemented in `modules/darwin.nix` as
 `lib.attrValues (removeAttrs homePrograms host.excludePrograms)` — an exact
@@ -437,17 +492,25 @@ subtraction from `self.homeModules` rather than a re-derived include list.
 
 ```nix
 # output.nix — no more literals
-flake.deploy.nodes = lib.mapAttrs' (name: host: lib.nameValuePair name {
-  inherit (host.deploy) hostname sshUser user interactiveSudo;
-  profiles.system.path = deployPkgs.deploy-rs.lib.activate.nixos self.nixosConfigurations.${name};
-}) (lib.filterAttrs (_: h: h.deploy != null) config.hosts);
+flake.deploy.nodes = lib.mapAttrs' (name: host: lib.nameValuePair name ({
+  inherit (host.deploy) hostname interactiveSudo;
+  profiles.system = {
+    inherit (host.deploy) sshUser user;
+    path = deployPkgs.deploy-rs.lib.activate.nixos self.nixosConfigurations.${name};
+  };
+} // lib.optionalAttrs (host.deploy.sshOpts != [ ]) {
+  inherit (host.deploy) sshOpts;
+})) (lib.filterAttrs (_: h: h.deploy != null) config.hosts);
 ```
 
 **As shipped:** `output.nix` derives `flake.deploy.nodes` from the registry's
-`deploy` records (`deploy != null`), emitting `hostname`, `interactiveSudo`,
-`profiles.system = { sshUser, user, path }` and `sshOpts` only when non-empty;
-all deploy facts live in `hosts/default.nix` and `output.nix` only supplies the
-activation path.
+`deploy` records (`deploy != null`), emitting `hostname` and `interactiveSudo` at
+the node level, `profiles.system = { sshUser, user, path }` (sshUser/user must
+nest inside the profile for deploy-rs), and `sshOpts` only when non-empty; all
+deploy facts live in `hosts/default.nix` and `output.nix` only supplies the
+activation path. Because the activation path is
+`self.nixosConfigurations.${name}`, a `deploy` record is for NixOS hosts today;
+darwin hosts leave `deploy = null`.
 
 ### 5.5 What the final tree looks like
 
@@ -460,7 +523,7 @@ hosts/
 modules/
   default.nix                # imports the rest
   hosts.nix                  # mkDarwin/mkNixos + hostArgs from the registry
-  identity.nix  darwin.nix  nixos-base.nix   # modules/nixos.nix deleted
+  identity.nix  darwin.nix  nixos-base.nix   # per-class builder file deleted
 programs/
   default.nix                # auto-discovery (unchanged)
   <name>/{default.nix, darwin.nix, linux.nix, profiles/…}
@@ -563,9 +626,11 @@ module with `mkIf`/`imports` is cheaper to read.
   sprinkled across modules. One `my.host` / `hostSpec` option, read everywhere.
 - **Putting shared values in `specialArgs`.** They are invisible to
   `imports` resolution of sibling modules and can't be `mkDefault`ed. Use a
-  module (`_module.args` at the boundary, logged once, or plain options).
-  `modules/*.nix` currently passes `user` via `specialArgs`; if you keep it, say
-  so in `AGENTS.md` as the *one* documented exception.
+  module (`_module.args` at the boundary, logged once, or plain options). This
+  repo's boundary rule as implemented: `user` and `host` are injected in
+  `modules/hosts.nix` via `_module.args` for system modules; for home-manager
+  modules `user` arrives via `extraSpecialArgs` and `host` via `_module.args`
+  in `modules/darwin.nix`. Nothing else passes `specialArgs`.
 - **`lib.mkForce` as a conflict strategy.** Two writers instead of one owner;
   the repo already hit this with `nix/ssh_config.d/100-linux-builder.conf`. Fix
   the ownership, not the priority.
@@ -595,10 +660,12 @@ module with `mkIf`/`imports` is cheaper to read.
    alongside `./modules`, `./output.nix`, `./programs`.
 2. ✅ **Landed** — `modules/hosts.nix` generates both configuration sets from the
    registry (`mkDarwin` / `mkNixos`, `hostArgs` injecting `host` and `user`).
-   `modules/darwin.nix` no longer names `macair` or calls `darwinSystem`;
-   `modules/nixos.nix` was deleted (it had become an empty module) and
-   `modules/default.nix` imports `identity.nix`, `nixos-base.nix`, `darwin.nix`,
-   `hosts.nix`.
+   `modules/darwin.nix` no longer names `macair` or calls `darwinSystem`. At
+   56208e6 `modules/nixos.nix` held `mkHost` plus the three
+   `nixosConfigurations` entries (46 lines); the builders moved to
+   `modules/hosts.nix`, which left the file with nothing to define, and it was
+   deleted (62066b7). `modules/default.nix` imports `identity.nix`,
+   `nixos-base.nix`, `darwin.nix`, `hosts.nix`.
 3. ✅ **Landed** — `output.nix` derives `flake.deploy.nodes` from the registry's
    `deploy` records (filter `deploy != null`); deploy facts live in the registry
    and `output.nix` only adds `profiles.system.path`.
@@ -620,13 +687,23 @@ module with `mkIf`/`imports` is cheaper to read.
 ### Add a host
 
 1. `hosts/<name>/` with `default.nix` (+ `hardware-configuration.nix`, or disko).
-2. One entry in `hosts/default.nix`.
-3. `git add` both, `nix flake check`, then `darwin-rebuild` / `deploy-rs`.
+2. One entry in `hosts/default.nix` (`class`, `system`, `tags`, optional
+   `homeModules` / `extraModules`). A `deploy` record is for NixOS hosts today:
+   `output.nix` resolves the activation path from `flake.nixosConfigurations`,
+   so a darwin host leaves `deploy = null`.
+3. A new darwin host inherits all 17 home-manager programs, so its host file
+   must set `brew-nix.enable = true` (brew-cask programs need the `brewCasks`
+   overlay) and `nixpkgs.config.allowUnfree = true` (`steam-unwrapped` and
+   friends in `users/napatsc/default.nix`), as `hosts/macair/default.nix` does —
+   otherwise evaluation fails inside `programs/*`.
+4. `git add` both, `nix flake check`, then `darwin-rebuild` / `deploy-rs`.
 
 ### Add a program
 
 1. `programs/<name>/default.nix` exporting `flake.homeModules.<name>`.
-2. If it must not run somewhere: `excludePrograms = [ "<name>" ];` on that host.
+2. If it must not run somewhere: `excludePrograms = [ "<name>" ];` on that host
+   (home-manager hosts only — darwin today) **and** remove references to its
+   options from that host's files under `hosts/<name>/`.
 3. If it differs per machine: `darwin.nix`/`linux.nix` + `host.tags`, or a
    `my.programs.<name>.profile` option.
 
