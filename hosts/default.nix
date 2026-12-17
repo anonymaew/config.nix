@@ -142,6 +142,8 @@ in
       # system it is inert (the host's fileSystems come from
       # hosts/homelab-3070/disk-config.nix).
       extraModules = [ inputs.disko.nixosModules.disko ];
+      # excludePrograms is for deliberate host choices; darwin-only programs no-op on Linux.
+      excludePrograms = [ "k9s" ];
       deploy = {
         hostname = "100.83.20.73";
         interactiveSudo = false;
@@ -162,6 +164,7 @@ in
         "server"
         "ingress"
       ];
+      excludePrograms = [ "k9s" ];
       deploy = {
         hostname = "45.33.39.244";
         interactiveSudo = true;

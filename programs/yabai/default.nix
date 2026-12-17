@@ -77,7 +77,7 @@
         };
       };
 
-      config = mkIf cfg.enable {
+      config = mkIf (pkgs.stdenv.hostPlatform.isDarwin && cfg.enable) {
         home.packages = [ cfg.package ];
 
         launchd.agents.yabai = {

@@ -1,6 +1,6 @@
 # identity — user identity (single source of truth)
 # Flake-parts module following the dendritic pattern.
-{ lib, config, ... }:
+{ lib, ... }:
 let
   userOption = lib.types.submodule {
     options = {
@@ -45,12 +45,6 @@ in
     type = lib.types.lazyAttrsOf lib.types.deferredModule;
     default = { };
     description = "NixOS modules";
-  };
-
-  options.home.modules = lib.mkOption {
-    type = lib.types.lazyAttrsOf lib.types.deferredModule;
-    default = { };
-    description = "Home Manager modules";
   };
 
   # ── Default implementations ────────────────────────────────────────

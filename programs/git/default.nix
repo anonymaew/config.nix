@@ -4,6 +4,7 @@
 {
   flake.homeModules.git =
     {
+      lib,
       pkgs,
       config,
       user,
@@ -22,7 +23,7 @@
     {
       home.packages = with pkgs; [ delta ];
 
-      sops.secrets.git-napatsc-token = {
+      sops.secrets.git-napatsc-token = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         sopsFile = ../../secrets/hosts/macair/macair.yaml;
         key = "git-napatsc-token";
         format = "yaml";

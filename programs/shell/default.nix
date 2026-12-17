@@ -1,7 +1,7 @@
 # shell — zsh configuration and environment
 { lib, ... }: {
   flake.homeModules.shell =
-    { config, ... }:
+    { config, pkgs, ... }:
     let
       # Check if a package exists in home.packages by pname.
       # ONLY use this for things that genuinely break if the package is absent
@@ -116,7 +116,7 @@
       # session variable into the user's launchd domain at login so those
       # processes stay XDG-clean too. Already-running apps keep their old env;
       # changes apply to apps launched afterwards.
-      launchd.agents.session-vars = {
+      launchd.agents.session-vars = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         enable = true;
         config = {
           Label = "org.nix-community.home.session-vars";
@@ -124,9 +124,7 @@
             "/bin/sh"
             "-c"
             (lib.concatStringsSep "; " (
-              lib.mapAttrsToList (
-                k: v: "/bin/launchctl setenv ${k} ${lib.escapeShellArg v}"
-              ) (
+              lib.mapAttrsToList (k: v: "/bin/launchctl setenv ${k} ${lib.escapeShellArg v}") (
                 # Skip values that interpolate other shell variables (e.g. HM's
                 # TERMINFO_DIRS = "...:$TERMINFO_DIRS${TERMINFO_DIRS:+:}..."):
                 # launchctl has no shell to expand them, so it would store the

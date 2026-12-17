@@ -13,7 +13,8 @@
     # passphrase is cached, which is what made it look intermittent.
     services.gpg-agent = {
       enable = true;
-      pinentry.package = pkgs.pinentry_mac;
+      pinentry.package =
+        if pkgs.stdenv.hostPlatform.isDarwin then pkgs.pinentry_mac else pkgs.pinentry-curses;
       # Upstream defaults are 10 min idle / 2 h absolute, short enough that a
       # signing session spanning a coffee break starts prompting again.
       defaultCacheTtl = 28800;

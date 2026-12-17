@@ -46,19 +46,16 @@ let
         inputs.home-manager.darwinModules.home-manager
         inputs.mac-app-util.darwinModules.default
         inputs.sops-nix.darwinModules.sops
-        # Shared nix-darwin modules owned by modules/darwin.nix; both are
-        # deferred modules that receive `host` / `user` as arguments.
+        # Shared modules; deferred modules receive `host` / `user` as args.
         config.darwin.modules.identity
-        config.darwin.modules.home
+        config.homeManager.modules.wiring
         (hostArgs name host)
       ]
       ++ host.extraModules;
     };
 
   # Every NixOS host: its own directory, sops-nix, Determinate Nix, the shared
-  # NixOS modules (`config.nixos.modules.base` from modules/nixos-base.nix and
-  # `config.nixos.modules.identity` from modules/identity.nix), then the
-  # registry entry's `extraModules`.
+  # modules (base, identity, home-manager wiring), then `extraModules`.
   mkNixos =
     name: host:
     inputs.nixpkgs.lib.nixosSystem {
@@ -70,8 +67,10 @@ let
         # every NixOS host (enabled by default; nix.custom.conf keeps the
         # NixOS-generated settings).
         inputs.determinate.nixosModules.default
+        inputs.home-manager.nixosModules.home-manager
         config.nixos.modules.base
         config.nixos.modules.identity
+        config.homeManager.modules.wiring
         (hostArgs name host)
       ]
       ++ host.extraModules;

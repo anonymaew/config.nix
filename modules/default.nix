@@ -4,6 +4,7 @@
     ./identity.nix
     ./nixos-base.nix
     ./darwin.nix
+    ./home-manager.nix
     ./hosts.nix
   ];
 }

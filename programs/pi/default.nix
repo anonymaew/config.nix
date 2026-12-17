@@ -47,6 +47,8 @@ in
       # yields a hidden ~/.local/share/.pi/agent and pi then starts fresh there.
       piDir = "${config.xdg.dataHome}/pi/agent";
 
+      hasAgentDesktop = pkgs.stdenv.hostPlatform.system == "aarch64-darwin";
+
       # agent-desktop (vercel-labs) has no nixpkgs package: upstream ships
       # prebuilt, code-signed Mach-O binaries plus a `macos-helper` that MUST
       # live beside the main executable (it is looked up relative to argv[0]).
@@ -114,15 +116,6 @@ in
             description = "Browser automation over CDP: navigate, snapshot, click, type, scrape pages.";
             exposure = "direct";
           };
-          agent-desktop = {
-            command = lib.getExe agentDesktop;
-            args = [ "mcp" ];
-            description = "Operate macOS desktop apps through the accessibility tree (no screenshots).";
-            # 60+ tools: keep them behind tool_search instead of inflating the
-            # prompt on every turn.
-            exposure = "deferred";
-            timeout = 120;
-          };
           degoog = {
             # Self-hosted degoog (homelab-helm/degoog): the official MCP sidecar
             # is mounted by path on the same host as the UI — the gateway
@@ -139,6 +132,15 @@ in
             oauth.clientRegistration = "cimd";
             description = "Self-hosted degoog web + research search (search, bundle_search, discover).";
             exposure = "direct";
+          };
+        }
+        // lib.optionalAttrs hasAgentDesktop {
+          agent-desktop = {
+            command = lib.getExe agentDesktop;
+            args = [ "mcp" ];
+            description = "Operate macOS desktop apps through the accessibility tree (no screenshots).";
+            exposure = "deferred";
+            timeout = 120;
           };
         };
       };
@@ -166,17 +168,18 @@ in
         # '@earendil-works/pi-schema'". See pi-schema-fix.nix for the details.
         package = import ./pi-schema-fix.nix { inherit pkgs; };
 
-        extraPackages = with pkgs; [
-          agent-browser
-          agentDesktop
-          nodejs_latest
-          # Nix language server + formatter for pi-lens. pi-lens has exactly one
-          # nix runner (the `nixd` LSP, clients/lsp/server.ts) and never
-          # auto-installs it, so without this every .nix check silently reports
-          # "clean". nixfmt matches the flake formatter in output.nix.
-          nixd
-          nixfmt
-        ];
+        extraPackages =
+          (with pkgs; [
+            agent-browser
+            nodejs_latest
+            # Nix language server + formatter for pi-lens. pi-lens has exactly one
+            # nix runner (the `nixd` LSP, clients/lsp/server.ts) and never
+            # auto-installs it, so without this every .nix check silently reports
+            # "clean". nixfmt matches the flake formatter in output.nix.
+            nixd
+            nixfmt
+          ])
+          ++ lib.optional hasAgentDesktop agentDesktop;
 
         # Note: `settings` is intentionally NOT set here. The upstream module
         # turns it into a read-only store symlink ($piDir/settings.json),
@@ -192,7 +195,7 @@ in
         PI_LENS_HOME = "${config.xdg.dataHome}/pi-lens";
       };
 
-      sops.secrets = {
+      sops.secrets = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         pi-models = {
           sopsFile = secrets-dir + "/models.json";
           key = "";
