@@ -34,12 +34,6 @@
 # mac.nix is a home-manager module: it must be imported into the user, not into
 # the darwin host (see modules/darwin.nix).
 {
-  # ── ComfyUI / MLX ─────────────────────────────────────────────────
-  # mflux in ComfyUI's env (a store path cannot be pip-installed into), plus
-  # the `mflux-*` CLIs. Host-scoped: `mlx` is darwin-aarch64 only.
-  # See programs/comfyui/default.nix for the mflux pin.
-  services.comfyui.enableMlx = true;
-
   # Don't litter .DS_Store on the code-stash SMB mount or USB volumes.
   # nix-plist-manager's option tree has no entry for this domain, so use
   # home-manager's darwin targets (writes via `defaults import` in the user
